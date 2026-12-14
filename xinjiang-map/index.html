@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>九天行程真实公路路线图</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    .map-card {
+      width: 100vw;
+      height: 100vh;
+      position: relative;
+      background: #e9efe6;
+    }
+    #map { width: 100%; height: 100%; }
+
+    .top-bar {
+      position: absolute;
+      top: 16px;
+      left: 16px;
+      right: 16px;
+      z-index: 1000;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      pointer-events: none;
+    }
+    .top-pill {
+      pointer-events: auto;
+      background: rgba(255, 255, 255, 0.96);
+      padding: 9px 16px;
+      border-radius: 20px;
+      font-size: 15px;
+      font-weight: 700;
+      color: #222;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.1);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .status-tag {
+      font-size: 12px;
+      font-weight: normal;
+      color: #729BB8;
+    }
+    .layer-switch {
+      pointer-events: auto;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      justify-content: flex-end;
+    }
+    .layer-btn {
+      background: rgba(255, 255, 255, 0.96);
+      border: 1px solid #d5d8d5;
+      border-radius: 18px;
+      padding: 7px 13px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      color: #333;
+      box-shadow: 0 3px 10px rgba(0,0,0,0.08);
+    }
+    .layer-btn.active {
+      background: #323B2E;
+      color: #fff;
+      border-color: #323B2E;
+    }
+
+    .bottom-cards {
+      position: absolute;
+      bottom: 18px;
+      left: 16px;
+      right: 16px;
+      z-index: 1000;
+      display: flex;
+      gap: 10px;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      padding-bottom: 4px;
+    }
+    .bottom-cards::-webkit-scrollbar { height: 4px; }
+    .bottom-cards::-webkit-scrollbar-thumb { background: rgba(50,59,46,0.25); border-radius: 4px; }
+
+    .stop-card {
+      flex: 1 0 155px;
+      max-width: 220px;
+      background: rgba(255, 255, 255, 0.96);
+      border-radius: 13px;
+      padding: 10px 12px;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.1);
+      cursor: pointer;
+      transition: transform 0.15s;
+    }
+    .stop-card:hover { transform: translateY(-2px); }
+    .stop-day { font-size: 11px; color: #729BB8; font-weight: 700; }
+    .stop-name { font-size: 14px; font-weight: 700; color: #222; margin: 2px 0; }
+    .stop-hotel { font-size: 11px; color: #666; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .num-marker {
+      background: #ffffff;
+      color: #1f2922;
+      border: 2.5px solid #2b352d;
+      border-radius: 50%;
+      width: 28px !important;
+      height: 28px !important;
+      line-height: 23px;
+      text-align: center;
+      font-weight: 700;
+      font-size: 13px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.28);
+    }
+    .leaflet-control-attribution { display: none; }
+
+    @media (max-width: 768px) {
+      .top-bar { flex-direction: column; align-items: stretch; top: 12px; left: 12px; right: 12px; }
+      .top-pill { font-size: 13.5px; padding: 8px 13px; }
+      .layer-switch { justify-content: flex-start; }
+      .layer-btn { padding: 5px 10px; font-size: 11.5px; }
+      .bottom-cards { bottom: 12px; left: 12px; right: 12px; gap: 8px; }
+      .stop-card { flex: 0 0 136px; padding: 8px 10px; }
+      .stop-name { font-size: 13px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="map-card">
+    <div class="top-bar">
+      <div class="top-pill">
+        <span>九天行程路线 · 阿勒泰至伊宁</span>
+        <span class="status-tag" id="status">正在加载路线...</span>
+      </div>
+      <div class="layer-switch">
+        <button class="layer-btn active" id="btn-amap" onclick="switchTile('amap')">中文地图</button>
+        <button class="layer-btn" id="btn-topo" onclick="switchTile('topo')">地形图</button>
+        <button class="layer-btn" id="btn-osm" onclick="switchTile('osm')">路网图</button>
+        <button class="layer-btn" onclick="resetView()">全览复位</button>
+      </div>
+    </div>
+    <div id="map"></div>
+    <div class="bottom-cards" id="cards"></div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    var map = L.map("map", { zoomControl: false }).setView([46.3, 84.8], 6);
+    var savedBoundsLayer = null;
+
+    var tiles = {
+      amap: L.tileLayer("https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}", {
+        subdomains: ["1", "2", "3", "4"],
+        maxZoom: 18
+      }),
+      topo: L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}", {
+        maxZoom: 18
+      }),
+      osm: L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 18
+      })
+    };
+
+    var currentLayer = tiles.amap.addTo(map);
+
+    function switchTile(type) {
+      map.removeLayer(currentLayer);
+      currentLayer = tiles[type].addTo(map);
+      document.querySelectorAll(".layer-btn").forEach(function(b) { b.classList.remove("active"); });
+      document.getElementById("btn-" + type).classList.add("active");
+    }
+
+    function resetView() {
+      var isMobile = window.innerWidth <= 768;
+      if (savedBoundsLayer) {
+        map.fitBounds(savedBoundsLayer.getBounds(), {
+          paddingTopLeft: isMobile ? [30, 95] : [60, 85],
+          paddingBottomRight: isMobile ? [30, 110] : [60, 125]
+        });
+      }
+    }
+
+    var stops = [
+      { num: "1", day: "D1", name: "阿勒泰", hotel: "逸扉酒店 · 将军山落日缆车", lat: 47.8484, lng: 88.1412 },
+      { num: "2", day: "D2-D3", name: "禾木", hotel: "裸心隐乡 · 篝火晚会", lat: 48.5735, lng: 87.4418 },
+      { num: "4", day: "D4", name: "喀纳斯", hotel: "停泊Stay自怡民宿", lat: 48.7185, lng: 87.0125 },
+      { num: "5", day: "D5", name: "白哈巴", hotel: "野自在·LOFT度假民宿", lat: 48.6862, lng: 86.7834 },
+      { num: "6", day: "D6", name: "克拉玛依", hotel: "海樽酒店(大学城店)", lat: 45.5792, lng: 84.8892 },
+      { num: "7", day: "D7", name: "赛里木湖", hotel: "颐沫Elaine野奢营地", lat: 44.6025, lng: 81.1755 },
+      { num: "8", day: "D8-D9", name: "伊宁", hotel: "风回小院(六星街)", lat: 43.9168, lng: 81.3242 }
+    ];
+
+    // 兜底公路走向节点（当海外路由接口超时时仍能连出大致路线）
+    var fallbackCoords = [
+      [47.8484, 88.1412],
+      [47.7050, 86.8610],
+      [48.5735, 87.4418],
+      [48.7185, 87.0125],
+      [48.6862, 86.7834],
+      [47.7050, 86.8610],
+      [45.5792, 84.8892],
+      [44.4250, 84.9020],
+      [44.6025, 81.1755],
+      [43.9168, 81.3242]
+    ];
+
+    var cardsContainer = document.getElementById("cards");
+    stops.forEach(function(item) {
+      var icon = L.divIcon({
+        className: "num-marker",
+        html: item.num,
+        iconSize: [28, 28],
+        iconAnchor: [14, 14]
+      });
+
+      L.marker([item.lat, item.lng], { icon: icon })
+        .addTo(map)
+        .bindPopup("<b>" + item.day + " · " + item.name + "</b><br>" + item.hotel);
+
+      var card = document.createElement("div");
+      card.className = "stop-card";
+      card.innerHTML =
+        '<div class="stop-day">' + item.day + '</div>' +
+        '<div class="stop-name">' + item.name + '</div>' +
+        '<div class="stop-hotel">' + item.hotel + '</div>';
+      card.onclick = function() { map.flyTo([item.lat, item.lng], 9); };
+      cardsContainer.appendChild(card);
+    });
+
+    function useFallback(reasonText) {
+      var line = L.polyline(fallbackCoords, {
+        color: "#1b1f1c",
+        weight: 4,
+        opacity: 0.85,
+        dashArray: "6,6"
+      }).addTo(map);
+      savedBoundsLayer = line;
+      resetView();
+      document.getElementById("status").textContent = reasonText;
+    }
+
+    var coordStr = stops.map(function(s) { return s.lng + "," + s.lat; }).join(";");
+    var osrmUrl = "https://router.project-osrm.org/route/v1/driving/" + coordStr + "?overview=full&geometries=geojson";
+
+    var controller = new AbortController();
+    var timer = setTimeout(function() { controller.abort(); }, 6000);
+
+    fetch(osrmUrl, { signal: controller.signal })
+      .then(function(res) {
+        clearTimeout(timer);
+        return res.json();
+      })
+      .then(function(data) {
+        if (data.code === "Ok" && data.routes && data.routes.length > 0) {
+          var distKm = Math.round(data.routes[0].distance / 1000);
+          var routeLayer = L.geoJSON(data.routes[0].geometry, {
+            style: { color: "#1b1f1c", weight: 4.5, opacity: 0.9 }
+          }).addTo(map);
+          savedBoundsLayer = routeLayer;
+          resetView();
+          document.getElementById("status").textContent = "已加载真实公路轨迹（约 " + distKm + " 公里）";
+        } else {
+          useFallback("已启用参考路线视图");
+        }
+      })
+      .catch(function() {
+        clearTimeout(timer);
+        useFallback("网络较慢，已启用参考路线视图");
+      });
+  </script>
+</body>
+</html>
